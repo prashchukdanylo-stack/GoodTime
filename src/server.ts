@@ -18,6 +18,7 @@ import {
   usePlayerItem,
   finalizeGameSession,
   deleteGameSession,
+  getLevelLeaderboard,
 } from "./repositories/gameRepository.ts";
 import { db } from "./prisma/db.ts";
 import { hashPassword } from "./utils/hashPassword.ts";
@@ -26,6 +27,7 @@ import {
 } from "./services/progressService.ts";
 import { NotFoundError, ValidationError, ConflictError } from "./errors.ts";
 import {
+  assertValidPositiveInt,
   assertValidUuid,
   validateLoginInput,
   validatePaginationInput,
@@ -181,6 +183,36 @@ app.post("/api/login", async (req, res) => {
     console.error(error);
     res.status(500).json({ error: "login error" });
   }
+});
+
+async function handleLeaderboardRequest(
+  rawLevelId: unknown,
+  rawLimit: unknown,
+  res: express.Response,
+) {
+  try {
+    const levelId =
+      rawLevelId !== undefined && rawLevelId !== ""
+        ? assertValidPositiveInt(rawLevelId, "levelId")
+        : undefined;
+    const { limit } = validatePaginationInput(rawLimit, 0);
+    const leaderboard = await getLevelLeaderboard(levelId, limit);
+    res.json(leaderboard);
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    console.error(error);
+    res.status(500).json({ error: "error during fetching leaderboard" });
+  }
+}
+
+app.get("/api/leaderboard", async (req, res) => {
+  await handleLeaderboardRequest(req.query.levelId, req.query.limit, res);
+});
+
+app.get("/api/levels/:levelId/leaderboard", async (req, res) => {
+  await handleLeaderboardRequest(req.params.levelId, req.query.limit, res);
 });
 
 app.get("/api/player-progress/:playerId", async (req, res) => {

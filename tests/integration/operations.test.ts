@@ -316,4 +316,91 @@ describe("Курсова робота: Операції з базою даних
       expect(inventory[0].quantity).toBe(3);
     });
   });
+
+  describe("5. Таблиця лідерів рівня (Aggregation + Window Function)", () => {
+    it("ранжує гравців за перемогами і середніми раундами, фільтрує soft-deleted та in_progress сесії", async () => {
+      const topPlayer = await playerRepo.createPlayer(
+        "top_player",
+        "top@example.com",
+        "hashed_pw",
+      );
+      const secondPlayer = await playerRepo.createPlayer(
+        "second_player",
+        "second@example.com",
+        "hashed_pw",
+      );
+      const deletedPlayer = await playerRepo.createPlayer(
+        "deleted_player",
+        "deleted@example.com",
+        "hashed_pw",
+      );
+      await playerRepo.softDeletePlayer(deletedPlayer.id);
+
+      await db.orm.public.GameSession.create({
+        playerId: topPlayer.id,
+        levelId: 1,
+        status: "completed",
+        roundsCompleted: 3,
+        won: true,
+      });
+      await db.orm.public.GameSession.create({
+        playerId: topPlayer.id,
+        levelId: 1,
+        status: "completed",
+        roundsCompleted: 3,
+        won: true,
+      });
+      await db.orm.public.GameSession.create({
+        playerId: secondPlayer.id,
+        levelId: 1,
+        status: "completed",
+        roundsCompleted: 3,
+        won: true,
+      });
+      await db.orm.public.GameSession.create({
+        playerId: secondPlayer.id,
+        levelId: 1,
+        status: "in_progress",
+        roundsCompleted: 1,
+        won: false,
+      });
+      await db.orm.public.GameSession.create({
+        playerId: deletedPlayer.id,
+        levelId: 1,
+        status: "completed",
+        roundsCompleted: 3,
+        won: true,
+      });
+      await db.orm.public.GameSession.create({
+        playerId: secondPlayer.id,
+        levelId: 2,
+        status: "completed",
+        roundsCompleted: 4,
+        won: true,
+      });
+
+      const level1Board = await gameRepo.getLevelLeaderboard(1, 10);
+      expect(level1Board.length).toBe(2);
+      expect(level1Board[0].playerId).toBe(topPlayer.id);
+      expect(level1Board[0].wins).toBe(2);
+      expect(level1Board[0].rankInLevel).toBe(1);
+      expect(level1Board[1].playerId).toBe(secondPlayer.id);
+      expect(level1Board[1].attempts).toBe(1);
+      expect(level1Board[1].rankInLevel).toBe(2);
+      expect(level1Board[0].lastPlayedAt).toBeInstanceOf(Date);
+
+      const allLevelsBoard = await gameRepo.getLevelLeaderboard(undefined, 1);
+      expect(allLevelsBoard.some((row) => row.levelId === 1)).toBe(true);
+      expect(allLevelsBoard.some((row) => row.levelId === 2)).toBe(true);
+    });
+
+    it("кидає ValidationError при некоректному levelId", async () => {
+      await expect(gameRepo.getLevelLeaderboard(0)).rejects.toThrow(
+        errors.ValidationError,
+      );
+      await expect(gameRepo.getLevelLeaderboard(NaN)).rejects.toThrow(
+        errors.ValidationError,
+      );
+    });
+  });
 });

@@ -1,5 +1,5 @@
-import { db, pool } from "../prisma/db.ts";
-import { ValidationError, NotFoundError, ConflictError } from "../errors";
+import { db } from "../prisma/db.ts";
+import { NotFoundError, ConflictError, ValidationError } from "../errors";
 
 export interface SessionFilterOptions {
   status?: "in_progress" | "completed" | "abandoned";
@@ -40,70 +40,75 @@ export async function getPlayerGameSessions(
   const limit = Math.max(1, Math.min(options.limit ?? 20, 100));
   const offset = Math.max(0, options.offset ?? 0);
 
-  const conditions: string[] = ["gs.player_id = $1"];
-  const params: any[] = [playerId];
+  let query = db.orm.public.GameSession.where((gs) => gs.playerId.eq(playerId));
 
   if (options.status) {
-    params.push(options.status);
-    conditions.push(`gs.status = $${params.length}`);
+    const status = options.status;
+    query = query.where((gs) => gs.status.eq(status));
   }
 
   if (typeof options.won === "boolean") {
-    params.push(options.won);
-    conditions.push(`gs.won = $${params.length}`);
+    const won = options.won;
+    query = query.where((gs) => gs.won.eq(won));
   }
 
-  params.push(limit);
-  const limitPlaceholder = `$${params.length}`;
-  params.push(offset);
-  const offsetPlaceholder = `$${params.length}`;
+  const rows = await query
+    .select("id", "playerId", "levelId", "status", "roundsCompleted", "won", "createdAt")
+    .include("level", (l) => l.select("title", "code", "district", "totalRounds"))
+    .orderBy((gs) => gs.createdAt.desc())
+    .limit(limit)
+    .offset(offset)
+    .all();
 
-  const query = `
-    SELECT 
-      gs.id,
-      gs.player_id as "playerId",
-      gs.level_id as "levelId",
-      gs.status,
-      gs.rounds_completed as "roundsCompleted",
-      gs.won,
-      gs.created_at as "createdAt",
-      l.title as "levelTitle",
-      l.code as "levelCode",
-      l.district,
-      l.total_rounds as "totalRounds"
-    FROM game_session gs
-    JOIN level l ON gs.level_id = l.id
-    WHERE ${conditions.join(" AND ")}
-    ORDER BY gs.created_at DESC
-    LIMIT ${limitPlaceholder} OFFSET ${offsetPlaceholder};
-  `;
-
-  const { rows } = await pool.query(query, params);
-  return rows;
+  return rows.flatMap((row) =>
+    row.level
+      ? [
+          {
+            id: row.id,
+            playerId: row.playerId,
+            levelId: row.levelId,
+            status: row.status,
+            roundsCompleted: row.roundsCompleted,
+            won: row.won,
+            createdAt: new Date(row.createdAt.epochMilliseconds),
+            levelTitle: row.level.title,
+            levelCode: row.level.code,
+            district: row.level.district,
+            totalRounds: row.level.totalRounds,
+          },
+        ]
+      : [],
+  );
 }
 
 
 export async function getPlayerInventory(
   playerId: string,
 ): Promise<PlayerInventoryItem[]> {
-  const query = `
-    SELECT 
-      pi.id,
-      pi.player_id as "playerId",
-      pi.item_id as "itemId",
-      pi.quantity,
-      pi.acquired_at as "acquiredAt",
-      i.name as "itemName",
-      i.description as "itemDescription",
-      i.level_id as "levelId"
-    FROM player_item pi
-    JOIN item i ON pi.item_id = i.id
-    WHERE pi.player_id = $1 AND pi.quantity > 0
-    ORDER BY pi.acquired_at DESC;
-  `;
+  const rows = await db.orm.public.PlayerItem
+    .where((pi) => pi.playerId.eq(playerId))
+    .where((pi) => pi.quantity.gt(0))
+    .select("id", "playerId", "itemId", "quantity", "acquiredAt")
+    .include("item", (i) => i.select("name", "description", "levelId"))
+    .orderBy((pi) => pi.acquiredAt.desc())
+    .all();
 
-  const { rows } = await pool.query(query, [playerId]);
-  return rows;
+  return rows.flatMap((row) =>
+    row.item
+      ? [
+          {
+            id: row.id,
+            playerId: row.playerId,
+            itemId: row.itemId,
+            quantity: row.quantity,
+            acquiredAt: new Date(row.acquiredAt.epochMilliseconds),
+            itemName: row.item.name,
+            itemDescription: row.item.description,
+            levelId: row.item.levelId,
+          },
+        ]
+      : [],
+  );
 }
 
 
@@ -188,4 +193,89 @@ export async function deleteGameSession(sessionId: string, playerId: string) {
 
   await db.orm.public.GameSession.where({ id: sessionId }).delete();
   return { success: true, deletedSessionId: sessionId };
+}
+
+export interface LevelLeaderboardEntry {
+  levelId: number;
+  levelTitle: string;
+  district: string;
+  playerId: string;
+  playerName: string;
+  attempts: number;
+  wins: number;
+  avgRounds: number;
+  lastPlayedAt: Date;
+  rankInLevel: number;
+}
+
+
+export async function getLevelLeaderboard(
+  levelId?: number,
+  limit: number = 10,
+): Promise<LevelLeaderboardEntry[]> {
+  if (
+    levelId !== undefined &&
+    (!Number.isInteger(levelId) || levelId < 1)
+  ) {
+    throw new ValidationError("levelId must be a positive integer");
+  }
+
+  const safeLimit = Number.isFinite(limit)
+    ? Math.max(1, Math.min(Math.trunc(limit), 100))
+    : 10;
+
+  const plan = db.raw.sql`
+    with player_level_stats as (
+      select l.id as "levelId",
+      l.title as "levelTitle",
+      l.district as "district",
+      p.id as "playerId",
+      coalesce(p.username, 'Anonymous') as "playerName",
+      count(gs.id)::int as "attempts",
+      sum(case when gs.won then 1 else 0 end)::int as "wins",
+      round(avg(gs.rounds_completed), 2)::float as "avgRounds",
+      max(gs.created_at) as "lastPlayedAt"
+
+      from game_session gs
+      join player p on gs.player_id = p.id
+      join level l on gs.level_id = l.id
+      where p.deleted_at is null
+      and l.is_active = true
+      and gs.status <> 'in_progress'
+      and (${levelId === undefined} or l.id = ${levelId ?? 0})
+      group by l.id, l.title, l.district, p.id, p.username
+    ),
+    ranked_stats as (
+      select *,
+        dense_rank() over (
+          partition by "levelId"
+          order by "wins" desc, "avgRounds" desc, "attempts" desc
+        )::int as "rankInLevel"
+      from player_level_stats
+    )
+    select *
+    from ranked_stats
+    where (${levelId !== undefined} or "rankInLevel" <= ${safeLimit})
+    order by "levelId" asc, "rankInLevel" asc, "attempts" desc, "lastPlayedAt" desc
+    limit ${levelId !== undefined ? safeLimit : 500}`
+    
+    .returnsRow({
+      levelId: "pg/int4@1",
+      levelTitle: "pg/text@1",
+      district: "pg/text@1",
+      playerId: "pg/uuid@1",
+      playerName: "pg/text@1",
+      attempts: "pg/int4@1",
+      wins: "pg/int4@1",
+      avgRounds: "pg/float8@1",
+      lastPlayedAt: "pg/timestamptz-temporal@1",
+      rankInLevel: "pg/int4@1",
+    })
+    .build();
+
+  const rows = await db.query(plan);
+  return rows.map((row) => ({
+    ...row,
+    lastPlayedAt: new Date(row.lastPlayedAt.epochMilliseconds),
+  }));
 }

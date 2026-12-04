@@ -11,6 +11,23 @@ export function assertValidUuid(value: unknown, fieldName: string): string {
   return value.trim();
 }
 
+export function assertValidPositiveInt(
+  value: unknown,
+  fieldName: string,
+): number {
+  const normalized =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\d+$/.test(value.trim())
+        ? Number(value.trim())
+        : NaN;
+
+  if (!Number.isSafeInteger(normalized) || normalized < 1) {
+    throw new ValidationError(`invalid ${fieldName}`);
+  }
+  return normalized;
+}
+
 export interface RegisterInput {
     username: string;
     email: string;

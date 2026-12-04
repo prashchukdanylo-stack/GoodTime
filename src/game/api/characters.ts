@@ -1,4 +1,5 @@
-const API_URL = "http://localhost:3000";
+
+import { API_URL } from "./config";
 
 export interface CharacterDto {
     id: string;
@@ -35,20 +36,19 @@ export async function fetchCharacters(): Promise<CharacterDto[]> {
     return res.json();
 }
 
-// Приймаємо і ID (для бекенду), і імена (для localStorage)
 export async function saveSelectedCharacters(
     maleId: string, 
     femaleId: string, 
     maleName: string, 
     femaleName: string
 ) {
-    // Зберігаємо імена локально для відновлення інтерфейсу
+
     storeSelectedCharacters({ male: maleName, female: femaleName });
 
     const playerId = localStorage.getItem("playerId");
     if (!playerId) return;
     
-    // Відправляємо саме ID на бекенд, як очікує server.ts
+    
     const res = await fetch(`${API_URL}/api/players/${playerId}/characters`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },

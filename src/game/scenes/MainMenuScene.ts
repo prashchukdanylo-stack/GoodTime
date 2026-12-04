@@ -1,9 +1,13 @@
 import Phaser from "phaser";
 import "../styles/authModal.css";
+import "../styles/leaderboardModal.css";
 import "../styles/toasts.css";
 import { showToast } from "../ui/showToast";
 import { storeSelectedCharacters } from "../api/characters";
 import { loadProgress, resetProgress } from "../api/progress";
+import { API_URL } from "../api/config";
+import { fetchLevelLeaderboard } from "../api/leaderboard";
+import { FALLBACK_LEVEL_IDS, type GameLevel } from "../api/levelIds";
 
 export class MainMenuScene extends Phaser.Scene {
   cursorSprite!: Phaser.GameObjects.Image;
@@ -12,7 +16,6 @@ export class MainMenuScene extends Phaser.Scene {
     super({ key: "MainMenuScene" });
   }
   create() {
-    
     const { width, height } = this.scale;
     const username = localStorage.getItem("playerUsername");
 
@@ -73,15 +76,162 @@ export class MainMenuScene extends Phaser.Scene {
       this.game.events.emit("cursor:default");
     });
     startButton.on("pointerdown", () => {
-  if (!localStorage.getItem("playerUsername")) {
-    showToast("Please, log in or register first", "error");
-    return;
-  }
-  this.game.events.emit("cursor:default");
+      if (!localStorage.getItem("playerUsername")) {
+        showToast("Please, log in or register first", "error");
+        return;
+      }
+      this.game.events.emit("cursor:default");
 
-  localStorage.setItem("lastScene", "CharactersScene");
-  this.scene.start("CharactersScene");
-});
+      localStorage.setItem("lastScene", "CharactersScene");
+      this.scene.start("CharactersScene");
+    });
+
+    const leaderboardButton = this.add
+      .sprite(
+        100,
+        authButton.y + authButton.displayHeight + 24,
+        "leaderboard_btn"
+      )
+      .setOrigin(0, 0).setScale(2)
+      .setInteractive();
+
+    leaderboardButton.on("pointerover", () => {
+      leaderboardButton.setFrame(1);
+      this.game.events.emit("cursor:hover");
+    });
+    leaderboardButton.on("pointerout", () => {
+      leaderboardButton.setFrame(0);
+      this.game.events.emit("cursor:default");
+    });
+    leaderboardButton.on("pointerdown", () => {
+      leaderboardButton.setFrame(0);
+      this.game.events.emit("cursor:default");
+      this.showLeaderboardModal();
+    });
+  }
+
+  private async showLeaderboardModal() {
+    if (document.getElementById("leaderboard-backdrop")) return;
+
+    this.input.enabled = false;
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "leaderboard-backdrop";
+
+    const container = document.createElement("div");
+    container.id = "leaderboard-container";
+
+    container.innerHTML = `
+      <div class="leaderboard-header">
+        <h3>Leaderboard</h3>
+        <select id="leaderboard-level-select">
+          <option value="">All Levels</option>
+        </select>
+      </div>
+      <div class="leaderboard-table-wrap" id="leaderboard-table-wrap">
+        <p class="leaderboard-status">Loading...</p>
+      </div>
+      <div class="leaderboard-actions">
+        <button id="btn-leaderboard-close">Close</button>
+      </div>
+    `;
+
+    backdrop.appendChild(container);
+    document.body.appendChild(backdrop);
+
+    const closeModal = () => {
+      backdrop.remove();
+      this.input.enabled = true;
+    };
+
+    document
+      .getElementById("btn-leaderboard-close")
+      ?.addEventListener("click", closeModal);
+
+    const selectEl = document.getElementById(
+      "leaderboard-level-select",
+    ) as HTMLSelectElement | null;
+    const tableWrapEl = document.getElementById("leaderboard-table-wrap");
+
+    const loadLevelsIntoSelect = async () => {
+      if (!selectEl) return;
+      try {
+        const res = await fetch(`${API_URL}/api/levels`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const levels: GameLevel[] = await res.json();
+        for (const lvl of levels) {
+          const opt = document.createElement("option");
+          opt.value = String(lvl.id);
+          opt.textContent = lvl.title;
+          selectEl.appendChild(opt);
+        }
+      } catch {
+        for (const [code, id] of Object.entries(FALLBACK_LEVEL_IDS)) {
+          const opt = document.createElement("option");
+          opt.value = String(id);
+          opt.textContent = code.replace("Scene", "");
+          selectEl.appendChild(opt);
+        }
+      }
+    };
+
+    const renderLeaderboard = async (levelId?: number) => {
+      if (!tableWrapEl) return;
+      tableWrapEl.innerHTML = `<p class="leaderboard-status">Loading...</p>`;
+      try {
+        const entries = await fetchLevelLeaderboard(levelId, 10);
+        if (entries.length === 0) {
+          tableWrapEl.innerHTML = `<p class="leaderboard-status">No completed runs yet.</p>`;
+          return;
+        }
+
+        const table = document.createElement("table");
+        table.className = "leaderboard-table";
+
+        const thead = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+        for (const label of ["#", "Player", "Level", "Wins", "Attempts", "Avg Rnd"]) {
+          const th = document.createElement("th");
+          th.textContent = label;
+          headerRow.appendChild(th);
+        }
+        thead.appendChild(headerRow);
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        for (const entry of entries) {
+          const tr = document.createElement("tr");
+          const cells = [
+            `#${entry.rankInLevel}`,
+            entry.playerName,
+            entry.levelTitle,
+            String(entry.wins),
+            String(entry.attempts),
+            entry.avgRounds.toFixed(2),
+          ];
+          for (const value of cells) {
+            const td = document.createElement("td");
+            td.textContent = value;
+            tr.appendChild(td);
+          }
+          tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        tableWrapEl.replaceChildren(table);
+      } catch (error) {
+        console.error("Failed to load leaderboard:", error);
+        tableWrapEl.innerHTML = `<p class="leaderboard-status">Failed to load leaderboard.</p>`;
+        showToast("Failed to load leaderboard", "error");
+      }
+    };
+
+    selectEl?.addEventListener("change", () => {
+      const selected = selectEl.value ? Number(selectEl.value) : undefined;
+      void renderLeaderboard(selected);
+    });
+
+    await loadLevelsIntoSelect();
+    await renderLeaderboard(undefined);
   }
   private showAuthModal() {
     if (document.getElementById("auth-backdrop")) return;
@@ -129,7 +279,7 @@ export class MainMenuScene extends Phaser.Scene {
       const password = (document.getElementById("password_input") as HTMLInputElement).value;
 
       try {
-        const res = await fetch("http://localhost:3000/api/login", {
+        const res = await fetch(`${API_URL}/api/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, password}),
@@ -160,7 +310,7 @@ export class MainMenuScene extends Phaser.Scene {
       const password = (document.getElementById("password_input") as HTMLInputElement).value;
 
       try {
-        const res = await fetch("http://localhost:3000/api/register", {
+        const res = await fetch(`${API_URL}/api/register`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, password, username }),

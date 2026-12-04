@@ -1,12 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
+  assertValidPositiveInt,
   assertValidUuid,
   validateLoginInput,
   validatePaginationInput,
   validateRegisterInput,
   validateUpdateCharactersInput,
 } from "../../src/validation/validators.ts";
-import { ValidationError } from "../../src/services/progressService.ts";
+import { ValidationError } from "../../src/errors.ts";
 
 describe("validateRegisterInput", () => {
   it("нормалізує та повертає валідні дані реєстрації", () => {
@@ -124,5 +125,20 @@ describe("validatePaginationInput", () => {
     expect(() => validatePaginationInput("101", "0")).toThrow(ValidationError);
     expect(() => validatePaginationInput("10", "-1")).toThrow(ValidationError);
     expect(() => validatePaginationInput("abc", "0")).toThrow(ValidationError);
+  });
+});
+
+describe("assertValidPositiveInt", () => {
+  it("accepts positive integers from numbers or numeric strings", () => {
+    expect(assertValidPositiveInt(1, "levelId")).toBe(1);
+    expect(assertValidPositiveInt(" 42 ", "levelId")).toBe(42);
+  });
+
+  it("throws ValidationError for invalid values", () => {
+    for (const bad of ["0", "-3", "1abc", "1.5", "", undefined, NaN, 0]) {
+      expect(() => assertValidPositiveInt(bad, "levelId")).toThrow(
+        ValidationError,
+      );
+    }
   });
 });

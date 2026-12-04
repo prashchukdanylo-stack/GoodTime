@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   validateLevelResultInput,
   computeNextProgress,
-  ValidationError,
 } from "../../src/services/progressService.ts";
+import { ValidationError } from "../../src/errors.ts";
 
 const ALLOWED_LEVELS = [1, 2, 3, 4, 5];
 
