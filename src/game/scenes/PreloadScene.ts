@@ -10,6 +10,7 @@ import restart from "../../assets/restart.png";
 import gameOver from "../../assets/game_over.png";
 import accountBtn from "../../assets/account_btn.png";
 import leaderboardBtn from "../../assets/leaders.png";
+import inventoryBtn from "../../assets/inventory.png";
 
 export class PreloadScene extends Phaser.Scene {
   constructor() {
@@ -28,6 +29,7 @@ export class PreloadScene extends Phaser.Scene {
     this.load.image("victory", victory);
     this.load.spritesheet("account_btn", accountBtn, {frameWidth: 32, frameHeight: 32});
     this.load.spritesheet("leaderboard_btn", leaderboardBtn, {frameWidth: 64, frameHeight: 32});
+    this.load.spritesheet("inventory_btn", inventoryBtn, {frameWidth: 64, frameHeight: 32});
   }
 
   create() {

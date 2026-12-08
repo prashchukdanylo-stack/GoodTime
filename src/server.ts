@@ -327,6 +327,30 @@ app.get("/api/levels", async (req, res) => {
   }
 });
 
+
+app.get("/api/players/:id/inventory", async (req,res) => {
+  try {
+    const playerId = assertValidUuid(req.params.id, "playerId");
+    const player = await getPlayerById(playerId);
+    if (!player || player.deletedAt) {
+      res.status(404).json({error: "Player is not found"});
+      return;
+    }
+    const inventory = await getPlayerInventory(playerId);
+    res.json(inventory);
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error instanceof NotFoundError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+
+    console.error(error);
+    return res.status(500).json({ error: "error during getting player's inventory" });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`server is running on port ${PORT}`);
 });

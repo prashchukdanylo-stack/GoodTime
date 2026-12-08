@@ -1,6 +1,7 @@
 import Phaser from "phaser";
 import "../styles/authModal.css";
 import "../styles/leaderboardModal.css";
+import "../styles/inventoryModal.css";
 import "../styles/toasts.css";
 import { showToast } from "../ui/showToast";
 import { storeSelectedCharacters } from "../api/characters";
@@ -108,6 +109,147 @@ export class MainMenuScene extends Phaser.Scene {
       this.game.events.emit("cursor:default");
       this.showLeaderboardModal();
     });
+
+
+
+    const inventoryButton = this.add.sprite(100, 450, "inventory_btn").setInteractive().setOrigin(0).setScale(2);
+    inventoryButton.on("pointerover", () => {
+      this.game.events.emit("cursor:hover");
+      inventoryButton.setFrame(1);
+    });
+    inventoryButton.on("pointerout", () => {
+      this.game.events.emit("cursor:default");
+      inventoryButton.setFrame(0);
+    });
+    inventoryButton.on("pointerdown", () => {
+      if (!localStorage.getItem("playerUsername") || !localStorage.getItem("playerId")) {
+        showToast("Please, log in or register first", "error");
+        return;
+      }
+      this.game.events.emit("cursor:default");
+      inventoryButton.setFrame(0);
+      void this.showInventoryModal();
+    });
+  }
+
+
+  private async showInventoryModal() {
+    if (document.getElementById("inventory-backdrop")) return;
+
+    const playerId = localStorage.getItem("playerId");
+    if (!playerId) {
+      showToast("Please, log in or register first", "error");
+      return;
+    }
+
+    this.input.enabled = false;
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "inventory-backdrop";
+
+    const container = document.createElement("div");
+    container.id = "inventory-container";
+
+    container.innerHTML = `
+      <div class="inventory-header">
+        <h3>Inventory</h3>
+      </div>
+      <div class="inventory-content" id="inventory-content">
+        <p class="inventory-status">Loading...</p>
+      </div>
+      <div class="inventory-actions">
+        <button id="btn-inventory-close">Close</button>
+      </div>
+    `;
+
+    backdrop.appendChild(container);
+    document.body.appendChild(backdrop);
+
+
+    const closeModal = () => {
+      backdrop.remove();
+      this.input.enabled = true;
+    };
+
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) closeModal();
+    });
+    document
+      .getElementById("btn-inventory-close")
+      ?.addEventListener("click", closeModal);
+
+    const contentEl = document.getElementById("inventory-content");
+    if (!contentEl) return;
+
+    try {
+      const res = await fetch(
+        `${API_URL}/api/players/${encodeURIComponent(playerId)}/inventory`,
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+      const items = (await res.json()) as Array<{
+        id: string;
+        itemId: string;
+        quantity: number;
+        acquiredAt: string;
+        itemName: string;
+        itemDescription: string;
+        levelId: number | null;
+      }>;
+
+      if (!backdrop.isConnected) return;
+
+      if (items.length === 0) {
+        contentEl.innerHTML = `<p class="inventory-status">Your inventory is empty.</p>`;
+        return;
+      }
+
+      const grid = document.createElement("div");
+      grid.className = "inventory-grid";
+
+      for (const item of items) {
+        const card = document.createElement("div");
+        card.className = "inventory-item";
+
+        const header = document.createElement("div");
+        header.className = "inventory-item-header";
+
+        const name = document.createElement("h4");
+        name.className = "inventory-item-name";
+        name.textContent = item.itemName;
+
+        const qty = document.createElement("span");
+        qty.className = "inventory-item-quantity";
+        qty.textContent = `x${item.quantity}`;
+
+        header.append(name, qty);
+
+        const desc = document.createElement("p");
+        desc.className = "inventory-item-description";
+        desc.textContent = item.itemDescription;
+
+        const footer = document.createElement("div");
+        footer.className = "inventory-item-footer";
+
+        const date = document.createElement("span");
+        date.className = "inventory-item-date";
+        const parsedDate = new Date(item.acquiredAt);
+        date.textContent = Number.isNaN(parsedDate.getTime())
+          ? ""
+          : `Acquired ${parsedDate.toLocaleDateString()}`;
+
+        footer.appendChild(date);
+        card.append(header, desc, footer);
+        grid.appendChild(card);
+      }
+
+      contentEl.replaceChildren(grid);
+    } catch (error) {
+      console.error("Failed to load inventory:", error);
+      if (!backdrop.isConnected) return;
+      contentEl.innerHTML = `<p class="inventory-status">Failed to load inventory.</p>`;
+      showToast("Failed to load inventory", "error");
+    }
   }
 
   private async showLeaderboardModal() {

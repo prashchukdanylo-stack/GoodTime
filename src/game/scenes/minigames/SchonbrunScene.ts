@@ -566,6 +566,7 @@ export class ShconbrunScene extends Phaser.Scene {
   }
 
   handleSpikeHit() {
+  
     if (this.isEnd || this.isRound) return;
     this.isEnd = true;
     this.player.setVelocity(0, 0);
