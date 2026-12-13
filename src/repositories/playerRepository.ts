@@ -1,21 +1,6 @@
 import { db } from "../prisma/db.ts";
 import { Temporal } from "temporal-polyfill";
-
-export class ConflictError extends Error {
-  status = 409;
-  constructor(message: string) {
-    super(message);
-    this.name = "ConflictError";
-  }
-}
-
-export class NotFoundError extends Error {
-  status = 404;
-  constructor(message: string) {
-    super(message);
-    this.name = "NotFoundError";
-  }
-}
+import { NotFoundError, ConflictError } from "../errors";
 
 export async function listPlayers(limit = 10, offset = 0) {
   return await db.orm.public.Player

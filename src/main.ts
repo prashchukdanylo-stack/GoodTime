@@ -9,6 +9,7 @@ import { CursorScene } from "./game/scenes/CursorScene";
 import { PraterScene } from "./game/scenes/minigames/PraterScene";
 import { ShconbrunScene } from "./game/scenes/minigames/SchonbrunScene";
 import { AlbertinaScene } from "./game/scenes/minigames/AlbertinaScene";
+import {ShopScene} from "./game/scenes/ShopScene";
 
 await document.fonts.load('12px "Press Start 2P"');
 
@@ -41,5 +42,6 @@ new Phaser.Game({
     PraterScene,
     ShconbrunScene,
     AlbertinaScene,
+    ShopScene
   ],
 });

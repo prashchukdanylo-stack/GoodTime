@@ -112,7 +112,7 @@ export class MainMenuScene extends Phaser.Scene {
 
 
 
-    const inventoryButton = this.add.sprite(100, 450, "inventory_btn").setInteractive().setOrigin(0).setScale(2);
+    const inventoryButton = this.add.sprite(width - 200, 200, "inventory_btn").setInteractive().setOrigin(0).setScale(2);
     inventoryButton.on("pointerover", () => {
       this.game.events.emit("cursor:hover");
       inventoryButton.setFrame(1);
@@ -129,6 +129,28 @@ export class MainMenuScene extends Phaser.Scene {
       this.game.events.emit("cursor:default");
       inventoryButton.setFrame(0);
       void this.showInventoryModal();
+    });
+
+
+
+
+    const shopButton = this.add.sprite(width - 200, authButton.y + authButton.displayHeight + 24, "shop_btn").setInteractive().setOrigin(0).setScale(2);
+    shopButton.on("pointerover", () => {
+      this.game.events.emit("cursor:hover");
+      shopButton.setFrame(1);
+    });
+    shopButton.on("pointerout", () => {
+      this.game.events.emit("cursor:default");
+      shopButton.setFrame(0);
+    });
+    shopButton.on("pointerdown", () => {
+      if (!localStorage.getItem("playerUsername") || !localStorage.getItem("playerId")) {
+        showToast("Please, log in or register first", "error");
+        return;
+      }
+      this.game.events.emit("cursor:default");
+      shopButton.setFrame(0);
+      this.scene.start("ShopScene");
     });
   }
 

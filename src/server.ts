@@ -351,6 +351,32 @@ app.get("/api/players/:id/inventory", async (req,res) => {
   }
 });
 
+
+app.post("/api/players/:playerId/inventory/use/:itemId", async (req, res) => {
+  try {
+    const playerId = assertValidUuid(req.params.playerId, "playerId");
+    const itemId = assertValidUuid(req.params.itemId, "itemId");
+    const quantity =
+      req.body?.quantity !== undefined
+        ? assertValidPositiveInt(req.body.quantity, "quantity")
+        : 1;
+    const result = await usePlayerItem(playerId, itemId, quantity);
+    res.json(result);
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error instanceof NotFoundError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    if (error instanceof ConflictError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    console.error(error);
+    return res.status(500).json({ error: "error during using player's item" });
+  }
+});
+
 app.listen(PORT, () => {
   console.log(`server is running on port ${PORT}`);
 });

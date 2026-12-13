@@ -112,27 +112,52 @@ export async function getPlayerInventory(
 }
 
 
-export async function usePlayerItem(playerId: string, itemId: string) {
+export async function usePlayerItem(
+  playerId: string,
+  itemId: string,
+  quantity = 1,
+) {
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    throw new ValidationError("quantity must be a positive integer");
+  }
+
   const player = await db.orm.public.Player.first({ id: playerId });
   if (!player || player.deletedAt) {
     throw new NotFoundError("Player not found or deactivated");
   }
 
   return await db.transaction(async (tx: any) => {
-    const existing = await tx.orm.public.PlayerItem.first({
-      playerId,
-      itemId,
-    });
+    const lockedPlan = tx.raw.sql`
+      SELECT id, quantity
+      FROM player_item
+      WHERE player_id = ${playerId}
+        AND item_id = ${itemId}
+      FOR UPDATE
+    `
+      .returnsRow({
+        id: "pg/uuid@1",
+        quantity: "pg/int4@1",
+      })
+      .build();
+
+    const rows = await tx.query(lockedPlan);
+    const existing = rows[0];
 
     if (!existing || existing.quantity <= 0) {
       throw new NotFoundError("Item not found in player inventory");
     }
 
-    if (existing.quantity > 1) {
+    if (existing.quantity < quantity) {
+      throw new ConflictError(
+        `Not enough items in inventory (have ${existing.quantity}, need ${quantity})`,
+      );
+    }
+
+    if (existing.quantity > quantity) {
       const updated = await tx.orm.public.PlayerItem.where({
         id: existing.id,
       }).update({
-        quantity: existing.quantity - 1,
+        quantity: existing.quantity - quantity,
       });
 
       return {
@@ -141,7 +166,6 @@ export async function usePlayerItem(playerId: string, itemId: string) {
         action: "decremented",
       };
     } else {
-
       await tx.orm.public.PlayerItem.where({ id: existing.id }).delete();
       return {
         success: true,
@@ -159,29 +183,47 @@ export async function finalizeGameSession(
   targetStatus: "completed" | "abandoned",
   roundsCompleted?: number,
 ) {
-  const session = await db.orm.public.GameSession.first({ id: sessionId });
-  if (!session || session.playerId !== playerId) {
-    throw new NotFoundError("Game session not found");
-  }
+  return await db.transaction(async (tx: any) => {
+    const lockedPlan = tx.raw.sql`
+      SELECT id, player_id, status, rounds_completed
+      FROM game_session
+      WHERE id = ${sessionId}
+      FOR UPDATE
+    `
+      .returnsRow({
+        id: "pg/uuid@1",
+        player_id: "pg/uuid@1",
+        status: "pg/text@1",
+        rounds_completed: "pg/int4@1",
+      })
+      .build();
 
-  if (session.status !== "in_progress") {
-    throw new ConflictError(
-      `Cannot update session: current status is '${session.status}' (expected 'in_progress')`,
-    );
-  }
+    const rows = await tx.query(lockedPlan);
+    const session = rows[0];
 
-  const updated = await db.orm.public.GameSession.where({
-    id: sessionId,
-  }).update({
-    status: targetStatus,
-    roundsCompleted: roundsCompleted ?? session.roundsCompleted,
-    won: targetStatus === "completed",
+    if (!session || session.player_id !== playerId) {
+      throw new NotFoundError("Game session not found");
+    }
+
+    if (session.status !== "in_progress") {
+      throw new ConflictError(
+        `Cannot update session: current status is '${session.status}' (expected 'in_progress')`,
+      );
+    }
+
+    const updated = await tx.orm.public.GameSession.where({
+      id: sessionId,
+    }).update({
+      status: targetStatus,
+      roundsCompleted: roundsCompleted ?? session.rounds_completed,
+      won: targetStatus === "completed",
+    });
+
+    return {
+      success: true,
+      session: updated,
+    };
   });
-
-  return {
-    success: true,
-    session: updated,
-  };
 }
 
 

@@ -146,6 +146,65 @@ describe("Курсова робота: Операції з базою даних
       );
     });
 
+    it("списує кілька одиниць предмета за один виклик та кидає ConflictError при нестачі", async () => {
+      const player = await playerRepo.createPlayer(
+        "bulk_item_user",
+        "bulk_item@example.com",
+        "hashed_pw",
+      );
+
+      const item = await db.orm.public.Item.first({});
+      if (!item) throw new Error("Seed items first");
+
+      await db.orm.public.PlayerItem.create({
+        playerId: player.id,
+        itemId: item.id,
+        quantity: 3,
+      });
+
+      const firstUse = await gameRepo.usePlayerItem(player.id, item.id, 2);
+      expect(firstUse.remainingQuantity).toBe(1);
+      expect(firstUse.action).toBe("decremented");
+
+      await expect(
+        gameRepo.usePlayerItem(player.id, item.id, 2),
+      ).rejects.toThrow(errors.ConflictError);
+
+      const remaining = await gameRepo.getPlayerInventory(player.id);
+      expect(remaining[0]?.quantity).toBe(1);
+    });
+
+    it("коректно обробляє паралельні виклики usePlayerItem (FOR UPDATE блокування)", async () => {
+      const player = await playerRepo.createPlayer(
+        "concurrent_item_user",
+        "concurrent_item@example.com",
+        "hashed_pw",
+      );
+
+      const item = await db.orm.public.Item.first({});
+      if (!item) throw new Error("Seed items first");
+
+      await db.orm.public.PlayerItem.create({
+        playerId: player.id,
+        itemId: item.id,
+        quantity: 1,
+      });
+
+      const results = await Promise.allSettled([
+        gameRepo.usePlayerItem(player.id, item.id, 1),
+        gameRepo.usePlayerItem(player.id, item.id, 1),
+      ]);
+
+      const fulfilled = results.filter((r) => r.status === "fulfilled");
+      const rejected = results.filter((r) => r.status === "rejected");
+
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      if (rejected[0]?.status === "rejected") {
+        expect(rejected[0].reason).toBeInstanceOf(errors.NotFoundError);
+      }
+    });
+
     it("забороняє фіналізацію сесії, яка вже була завершена (Race Condition / Conflict)", async () => {
       const player = await playerRepo.createPlayer(
         "session_user",
@@ -174,6 +233,35 @@ describe("Курсова робота: Операції з базою даних
         gameRepo.finalizeGameSession(session.id, player.id, "abandoned"),
       ).rejects.toThrow(errors.ConflictError);
     });
+
+    it("дозволяє завершити сесію лише одному з двох паралельних запитів (FOR UPDATE)", async () => {
+      const player = await playerRepo.createPlayer(
+        "concurrent_session_user",
+        "concurrent_session@example.com",
+        "hashed_pw",
+      );
+
+      const session = await db.orm.public.GameSession.create({
+        playerId: player.id,
+        levelId: 1,
+        status: "in_progress",
+        roundsCompleted: 1,
+      });
+
+      const results = await Promise.allSettled([
+        gameRepo.finalizeGameSession(session.id, player.id, "completed", 3),
+        gameRepo.finalizeGameSession(session.id, player.id, "abandoned", 1),
+      ]);
+
+      const fulfilled = results.filter((r) => r.status === "fulfilled");
+      const rejected = results.filter((r) => r.status === "rejected");
+
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      if (rejected[0]?.status === "rejected") {
+        expect(rejected[0].reason).toBeInstanceOf(errors.ConflictError);
+      }
+    });
   });
 
   describe("3. Видалення сутностей (Soft Delete та Hard Delete з CASCADE)", () => {
@@ -194,7 +282,7 @@ describe("Курсова робота: Операції з базою даних
 
      
       await expect(playerRepo.softDeletePlayer(player.id)).rejects.toThrow(
-        playerRepo.ConflictError,
+        errors.ConflictError,
       );
 
       
@@ -246,6 +334,29 @@ describe("Курсова робота: Операції з базою даних
         playerId: player.id,
       }).all();
       expect(progress.length).toBe(0);
+    });
+
+    it("виконує жорстке видалення окремої ігрової сесії (deleteGameSession)", async () => {
+      const player = await playerRepo.createPlayer(
+        "del_session_user",
+        "del_session@example.com",
+        "hashed_pw",
+      );
+
+      const session = await db.orm.public.GameSession.create({
+        playerId: player.id,
+        levelId: 1,
+        status: "abandoned",
+        roundsCompleted: 1,
+        won: false,
+      });
+
+      const res = await gameRepo.deleteGameSession(session.id, player.id);
+      expect(res).toEqual({ success: true, deletedSessionId: session.id });
+
+      await expect(
+        gameRepo.deleteGameSession(session.id, player.id),
+      ).rejects.toThrow(errors.NotFoundError);
     });
   });
 

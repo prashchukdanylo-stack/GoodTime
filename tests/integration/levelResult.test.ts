@@ -11,10 +11,11 @@ let pool: pg.Pool;
 beforeAll(async () => {
   const dbModule = await import("../../src/prisma/db.ts");
   const progressModule = await import("../../src/services/progressService.ts");
+  const errorsModule = await import("../../src/errors.ts");
 
   db = dbModule.db;
   recordLevelResult = progressModule.recordLevelResult;
-  NotFoundError = NotFoundError;
+  NotFoundError = errorsModule.NotFoundError;
   pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 });
 
