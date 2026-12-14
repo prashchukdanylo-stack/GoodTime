@@ -30,7 +30,8 @@
     "test:watch": "vitest",
     "test:db:migrate": "node --env-file=.env.test ./node_modules/.bin/prisma db migrate",
     "test:db:seed": "node --env-file=.env.test ./node_modules/.bin/tsx src/prisma/seed.ts",
-    "test:db:prepare": "npm run test:db:migrate && npm run test:db:seed"
+    "test:db:prepare": "npm run test:db:migrate && npm run test:db:seed",
+    "test:db:create": "docker exec -i goodtimes_postgres psql -U postgres -d postgres -tc \"SELECT 1 FROM pg_database WHERE datname = 'goodtimes_test'\" | grep -q 1 || docker exec -i goodtimes_postgres psql -U postgres -d postgres -c \"CREATE DATABASE goodtimes_test;\""
   },
   "dependencies": {
     "@prisma/orm-postgres": "8.0.0-rc.20",
