@@ -15,9 +15,9 @@ enum SessionStatus {
 
 model Player {
   id        Uuid      @id @onCreate(uuid(7))
-  username  String?
-  email     String    @unique
-  password  String
+  username  VarChar(100)?
+  email     VarChar(100)    @unique
+  password  VarChar(67)
   deletedAt DateTime? @map("deleted_at")
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt temporal.updatedAt() @map("updated_at")
@@ -38,9 +38,9 @@ model Player {
 
 model Level {
   id          Int     @id @default(autoincrement())
-  code        String  @unique
-  title       String
-  district    String
+  code        VarChar(100)  @unique
+  title       VarChar(255)
+  district    VarChar(255)
   totalRounds Int     @map("total_rounds")
   isActive    Boolean @default(true) @map("is_active")
 
@@ -91,8 +91,8 @@ model PlayerLevelProgress {
 model Item {
   id          Uuid   @id @onCreate(uuid(7))
   levelId     Int?   @map("level_id")
-  name        String @unique
-  description String
+  name        VarChar(100) @unique
+  description VarChar(255)
 
   level   Level?       @relation(fields: [levelId], references: [id], onDelete: SetNull)
   players PlayerItem[]
@@ -118,9 +118,9 @@ model PlayerItem {
 
 model Character {
   id          Uuid   @id @onCreate(uuid(7))
-  name        String @unique
+  name        VarChar(100) @unique
   gender      Gender
-  description String
+  description VarChar(255)
 
   malePlayers   Player[] @relation("PlayerMaleCharacter")
   femalePlayers Player[] @relation("PlayerFemaleCharacter")
