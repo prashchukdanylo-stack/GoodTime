@@ -15,6 +15,7 @@ enum SessionStatus {
 
 model Player {
   id        Uuid      @id @onCreate(uuid(7))
+
   username  VarChar(100)
   email     VarChar(100)    @unique
   password  VarChar(67)

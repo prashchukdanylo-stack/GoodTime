@@ -75,18 +75,3 @@ export async function restorePlayer(id: string) {
 
   return { id, restored: true };
 }
-
-
-export async function hardDeletePlayer(id: string) {
-  const player = await db.orm.public.Player.first({ id });
-  if (!player) {
-    throw new NotFoundError("Player not found");
-  }
-
-  await db.orm.public.Player.where({ id }).delete();
-  return { id, deleted: true };
-}
-
-export async function deletePlayer(id: string) {
-  return await hardDeletePlayer(id);
-}

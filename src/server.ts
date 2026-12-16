@@ -9,8 +9,7 @@ import {
   getPlayerById,
   createPlayer,
   softDeletePlayer,
-  restorePlayer,
-  hardDeletePlayer,
+  restorePlayer
 } from "./repositories/playerRepository.ts";
 import {
   getPlayerGameSessions,
@@ -22,9 +21,7 @@ import {
 } from "./repositories/gameRepository.ts";
 import { db } from "./prisma/db.ts";
 import { hashPassword } from "./utils/hashPassword.ts";
-import {
-  recordLevelResult
-} from "./services/progressService.ts";
+import { recordLevelResult } from "./services/progressService.ts";
 import { NotFoundError, ValidationError, ConflictError } from "./errors.ts";
 import {
   assertValidPositiveInt,
@@ -82,107 +79,101 @@ async function getActiveLevelIds(): Promise<number[]> {
   return levels.map((lvl) => lvl.id);
 }
 
-app.get("/api/players", async (req, res) => {
-  try {
-    const { limit, offset } = validatePaginationInput(
-      req.query.limit,
-      req.query.offset,
-    );
-    const players = await listPlayers(limit, offset);
-    res.json(players);
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    console.error(error);
-    res.status(500).json({ error: "error during fetching players" });
+async function requireActivePlayer(playerId: string) {
+  const player = await getPlayerById(playerId);
+  if (!player || player.deletedAt) {
+    throw new NotFoundError("player is not found");
   }
+  return player;
+}
+
+function parseSessionFilters(query: express.Request["query"]) {
+  const { limit, offset } = validatePaginationInput(query.limit, query.offset);
+
+  let status: "in_progress" | "completed" | "abandoned" | undefined;
+  if (query.status !== undefined && query.status !== "") {
+    if (
+      query.status !== "in_progress" &&
+      query.status !== "completed" &&
+      query.status !== "abandoned"
+    ) {
+      throw new ValidationError(
+        "status must be 'in_progress', 'completed', or 'abandoned'",
+      );
+    }
+    status = query.status;
+  }
+
+  let won: boolean | undefined;
+  if (query.won !== undefined && query.won !== "") {
+    if (query.won === "true") {
+      won = true;
+    } else if (query.won === "false") {
+      won = false;
+    } else {
+      throw new ValidationError("won must be 'true' or 'false'");
+    }
+  }
+
+  return { limit, offset, status, won };
+}
+
+app.get("/api/players", async (req, res) => {
+  const { limit, offset } = validatePaginationInput(
+    req.query.limit,
+    req.query.offset,
+  );
+  const players = await listPlayers(limit, offset);
+  res.json(players);
 });
 
 app.get("/api/players/active", async (req, res) => {
-  try {
-    const { limit, offset } = validatePaginationInput(
-      req.query.limit,
-      req.query.offset,
-    );
-    const players = await listActivePlayers(limit, offset);
-    res.json(players);
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    console.error(error);
-    res.status(500).json({ error: "error during fetching active players" });
-  }
+  const { limit, offset } = validatePaginationInput(
+    req.query.limit,
+    req.query.offset,
+  );
+  const players = await listActivePlayers(limit, offset);
+  res.json(players);
 });
 
 app.get("/api/players/:id", async (req, res) => {
-  try {
-    const id = assertValidUuid(req.params.id, "playerId");
-    const player = await getPlayerById(id);
-
-    if (!player || player.deletedAt) {
-      return res.status(404).json({ error: "player is not found" });
-    }
-    const { password: _omit, ...safePlayer } = player;
-    res.json(safePlayer);
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    console.error(error);
-    res.status(500).json({ error: "error during fetching player by id" });
-  }
+  const id = assertValidUuid(req.params.id, "playerId");
+  const player = await requireActivePlayer(id);
+  const { password: _omit, ...safePlayer } = player;
+  res.json(safePlayer);
 });
 
 app.post("/api/register", async (req, res) => {
+  const { username, email, password } = validateRegisterInput(req.body);
+  const dbPassword = await hashPassword(password);
   try {
-    const { username, email, password } = validateRegisterInput(req.body);
-    const dbPassword = await hashPassword(password);
     const newPlayer = await createPlayer(username, email, dbPassword);
-
     const { password: _omit, ...safePlayer } = newPlayer;
-    return res.status(201).json(safePlayer);
-  } catch (e) {
-    if (e instanceof ValidationError) {
-      return res.status(e.status).json({ error: e.message });
+    res.status(201).json(safePlayer);
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new ConflictError("player with this email already exists");
     }
-    if (isUniqueViolation(e)) {
-      return res
-        .status(409)
-        .json({ error: "player with this email already exists" });
-    }
-    console.error(e);
-    return res.status(500).json({ error: "registration error" });
+    throw error;
   }
 });
 
 app.post("/api/login", async (req, res) => {
-  try {
-    const { email, password } = validateLoginInput(req.body);
-    const player = await db.orm.public.Player.first({ email });
-    if (!player || player.deletedAt) {
-      return res
-        .status(404)
-        .json({ error: "player with this email is not found" });
-    }
-    const isMatch = await bcrypt.compare(password, player.password);
-    if (!isMatch) {
-      return res.status(401).json({ error: "invalid password" });
-    }
-    res.json({
-      id: player.id,
-      username: player.username,
-      email: player.email,
-      selectedCharacters: await getSelectedNames(player),
-    });
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    console.error(error);
-    res.status(500).json({ error: "login error" });
+  const { email, password } = validateLoginInput(req.body);
+  const player = await db.orm.public.Player.first({ email });
+  if (!player || player.deletedAt) {
+    throw new NotFoundError("player with this email is not found");
   }
+  const isMatch = await bcrypt.compare(password, player.password);
+  if (!isMatch) {
+    return res.status(401).json({ error: "invalid password" });
+  }
+  res.json({
+    id: player.id,
+    username: player.username,
+    email: player.email,
+    selectedCharacters: await getSelectedNames(player),
+  });
 });
 
 async function handleLeaderboardRequest(
@@ -190,21 +181,13 @@ async function handleLeaderboardRequest(
   rawLimit: unknown,
   res: express.Response,
 ) {
-  try {
-    const levelId =
-      rawLevelId !== undefined && rawLevelId !== ""
-        ? assertValidPositiveInt(rawLevelId, "levelId")
-        : undefined;
-    const { limit } = validatePaginationInput(rawLimit, 0);
-    const leaderboard = await getLevelLeaderboard(levelId, limit);
-    res.json(leaderboard);
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    console.error(error);
-    res.status(500).json({ error: "error during fetching leaderboard" });
-  }
+  const levelId =
+    rawLevelId !== undefined && rawLevelId !== ""
+      ? assertValidPositiveInt(rawLevelId, "levelId")
+      : undefined;
+  const { limit } = validatePaginationInput(rawLimit, 0);
+  const leaderboard = await getLevelLeaderboard(levelId, limit);
+  res.json(leaderboard);
 }
 
 app.get("/api/leaderboard", async (req, res) => {
@@ -216,166 +199,178 @@ app.get("/api/levels/:levelId/leaderboard", async (req, res) => {
 });
 
 app.get("/api/player-progress/:playerId", async (req, res) => {
-  try {
-    const playerId = assertValidUuid(req.params.playerId, "playerId");
-    const player = await getPlayerById(playerId);
-    if (!player || player.deletedAt) {
-      return res.status(404).json({ error: "player is not found" });
-    }
+  const playerId = assertValidUuid(req.params.playerId, "playerId");
+  await requireActivePlayer(playerId);
 
-    const progressList = await db.orm.public.PlayerLevelProgress.where({
-      playerId,
-    }).all();
-    res.json(progressList);
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    console.error(error);
-    res.status(500).json({ error: "error during getting progress" });
-  }
+  const progressList = await db.orm.public.PlayerLevelProgress.where({
+    playerId,
+  }).all();
+  res.json(progressList);
 });
 
 app.post("/api/level-result", async (req, res) => {
-  try {
-    const { playerId, levelId, roundsCompleted, won } = req.body ?? {};
-    assertValidUuid(playerId, "playerId");
+  const { playerId, levelId, roundsCompleted, won } = req.body ?? {};
+  assertValidUuid(playerId, "playerId");
 
-    const allowedLevelIds = await getActiveLevelIds();
-    const result = await recordLevelResult(db, {
-      playerId,
-      levelId,
-      roundsCompleted,
-      won,
-      allowedLevelIds,
-    });
+  const allowedLevelIds = await getActiveLevelIds();
+  const result = await recordLevelResult(db, {
+    playerId,
+    levelId,
+    roundsCompleted,
+    won,
+    allowedLevelIds,
+  });
 
-    return res.json({
-      success: true,
-      ...result.progress,
-      session: result.session,
-    });
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    if (error instanceof NotFoundError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-
-    console.error(error);
-    return res.status(500).json({ error: "error during saving level results" });
-  }
+  res.json({
+    success: true,
+    ...result.progress,
+    session: result.session,
+    reward: result.reward,
+  });
 });
 
-app.get("/api/characters", async (req, res) => {
-  try {
-    const characters = await db.orm.public.Character.all();
-    res.json(characters);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "error during fetching characters" });
-  }
+app.get("/api/characters", async (_req, res) => {
+  const characters = await db.orm.public.Character.all();
+  res.json(characters);
 });
 
 app.put("/api/players/:id/characters", async (req, res) => {
-  try {
-    const { playerId, maleCharacterId, femaleCharacterId } =
-      validateUpdateCharactersInput(req.params.id, req.body);
+  const { playerId, maleCharacterId, femaleCharacterId } =
+    validateUpdateCharactersInput(req.params.id, req.body);
 
-    const player = await getPlayerById(playerId);
-    if (!player || player.deletedAt) {
-      return res.status(404).json({ error: "player is not found" });
-    }
+  await requireActivePlayer(playerId);
 
-    const male = await db.orm.public.Character.first({ id: maleCharacterId });
-    const female = await db.orm.public.Character.first({
-      id: femaleCharacterId,
-    });
+  const male = await db.orm.public.Character.first({ id: maleCharacterId });
+  const female = await db.orm.public.Character.first({
+    id: femaleCharacterId,
+  });
 
-    if (!male || !female) {
-      return res.status(404).json({ error: "characters not found" });
-    }
-
-    await db.orm.public.Player.where({ id: playerId }).update({
-      maleCharacterId,
-      femaleCharacterId,
-    });
-
-    res.json({
-      success: true,
-      selectedCharacters: { male: male.name, female: female.name },
-    });
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    console.error(error);
-    if (!res.headersSent) {
-      res.status(500).json({ error: "error during saving characters" });
-    }
+  if (!male || !female) {
+    throw new NotFoundError("characters not found");
   }
+
+  await db.orm.public.Player.where({ id: playerId }).update({
+    maleCharacterId,
+    femaleCharacterId,
+  });
+
+  res.json({
+    success: true,
+    selectedCharacters: { male: male.name, female: female.name },
+  });
 });
 
-app.get("/api/levels", async (req, res) => {
-  try {
-    const levels = await db.orm.public.Level.where({ isActive: true }).all();
-    res.json(levels);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "error during fetching levels" });
-  }
+app.get("/api/levels", async (_req, res) => {
+  const levels = await db.orm.public.Level.where({ isActive: true }).all();
+  res.json(levels);
 });
 
-
-app.get("/api/players/:id/inventory", async (req,res) => {
-  try {
-    const playerId = assertValidUuid(req.params.id, "playerId");
-    const player = await getPlayerById(playerId);
-    if (!player || player.deletedAt) {
-      res.status(404).json({error: "Player is not found"});
-      return;
-    }
-    const inventory = await getPlayerInventory(playerId);
-    res.json(inventory);
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    if (error instanceof NotFoundError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-
-    console.error(error);
-    return res.status(500).json({ error: "error during getting player's inventory" });
-  }
+app.get("/api/players/:id/inventory", async (req, res) => {
+  const playerId = assertValidUuid(req.params.id, "playerId");
+  await requireActivePlayer(playerId);
+  const inventory = await getPlayerInventory(playerId);
+  res.json(inventory);
 });
-
 
 app.post("/api/players/:playerId/inventory/use/:itemId", async (req, res) => {
-  try {
-    const playerId = assertValidUuid(req.params.playerId, "playerId");
-    const itemId = assertValidUuid(req.params.itemId, "itemId");
-    const quantity =
-      req.body?.quantity !== undefined
-        ? assertValidPositiveInt(req.body.quantity, "quantity")
-        : 1;
-    const result = await usePlayerItem(playerId, itemId, quantity);
-    res.json(result);
-  } catch (error) {
-    if (error instanceof ValidationError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    if (error instanceof NotFoundError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    if (error instanceof ConflictError) {
-      return res.status(error.status).json({ error: error.message });
-    }
-    console.error(error);
-    return res.status(500).json({ error: "error during using player's item" });
-  }
+  const playerId = assertValidUuid(req.params.playerId, "playerId");
+  const itemId = assertValidUuid(req.params.itemId, "itemId");
+  const quantity =
+    req.body?.quantity !== undefined
+      ? assertValidPositiveInt(req.body.quantity, "quantity")
+      : 1;
+  const result = await usePlayerItem(playerId, itemId, quantity);
+  res.json(result);
 });
+
+app.get("/api/players/:playerId/sessions", async (req, res) => {
+  const playerId = assertValidUuid(req.params.playerId, "playerId");
+  await requireActivePlayer(playerId);
+  const filters = parseSessionFilters(req.query);
+  const sessions = await getPlayerGameSessions(playerId, filters);
+  res.json(sessions);
+});
+
+app.delete("/api/players/:playerId", async (req, res) => {
+  const playerId = assertValidUuid(req.params.playerId, "playerId");
+  const result = await softDeletePlayer(playerId);
+  res.json(result);
+});
+
+app.post("/api/players/:playerId/restore", async (req, res) => {
+  const playerId = assertValidUuid(req.params.playerId, "playerId");
+  const result = await restorePlayer(playerId);
+  res.json(result);
+});
+
+app.post(
+  "/api/players/:playerId/sessions/:sessionId/finalize",
+  async (req, res) => {
+    const playerId = assertValidUuid(req.params.playerId, "playerId");
+    const sessionId = assertValidUuid(req.params.sessionId, "sessionId");
+
+    await requireActivePlayer(playerId);
+
+    const { targetStatus, roundsCompleted } = req.body ?? {};
+    if (targetStatus !== "completed" && targetStatus !== "abandoned") {
+      throw new ValidationError(
+        "targetStatus must be either 'abandoned' or 'completed'.",
+      );
+    }
+
+    if (
+      roundsCompleted !== undefined &&
+      (typeof roundsCompleted !== "number" ||
+        !Number.isInteger(roundsCompleted) ||
+        roundsCompleted < 0)
+    ) {
+      throw new ValidationError("roundsCompleted must be non-negative integer.");
+    }
+
+    const result = await finalizeGameSession(
+      sessionId,
+      playerId,
+      targetStatus,
+      roundsCompleted,
+    );
+    res.status(200).json(result);
+  },
+);
+
+app.delete(
+  "/api/players/:playerId/sessions/:sessionId",
+  async (req, res) => {
+    const playerId = assertValidUuid(req.params.playerId, "playerId");
+    const sessionId = assertValidUuid(req.params.sessionId, "sessionId");
+
+    await requireActivePlayer(playerId);
+
+    const result = await deleteGameSession(sessionId, playerId);
+    res.status(200).json(result);
+  },
+);
+
+app.use(
+  (
+    error: unknown,
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction,
+  ) => {
+    if (
+      error instanceof ValidationError ||
+      error instanceof NotFoundError ||
+      error instanceof ConflictError
+    ) {
+      return res.status(error.status).json({ error: error.message });
+    }
+
+    console.error(error);
+    if (!res.headersSent) {
+      return res.status(500).json({ error: "Internal server error" });
+    }
+  },
+);
 
 app.listen(PORT, () => {
   console.log(`server is running on port ${PORT}`);
