@@ -12,7 +12,7 @@
 | Стовпець | Тип | Обмеження | Опис |
 |----------|-----|-----------|------|
 | id | UUID | PRIMARY KEY, NOT NULL | Ідентифікатор гравця |
-| username | VARCHAR(100) | NULL | Нікнейм гравця |
+| username | VARCHAR(100) | NOT NULL | Нікнейм гравця |
 | email | VARCHAR(100) | UNIQUE, NOT NULL | Поштова адреса гравця |
 | password | VARCHAR(67) | NOT NULL | Хеш пароля від облікового запису гравця |
 | deleted_at | timestamptz | NULL | Дата й час видалення облікового запису |
