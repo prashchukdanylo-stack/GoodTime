@@ -19,8 +19,8 @@
 
 1. Клонуйте репозиторій та перейдіть у директорію проєкту:
    ```bash
-   git clone <URL_РЕПОЗИТОРІЮ>
-   cd <НАЗВА_ПАПКИ_ПРОЄКТУ>
+   git clone https://github.com/prashchukdanylo-stack/GoodTime.git
+   cd GoodTime
    ```
 2. Запустіть сервіси:
    ```bash
@@ -95,3 +95,120 @@
 
 - Заповнити базу початковими даними (персонажі, рівні, предмети): `npm run seed`
 - Підготувати тестову базу (міграції + seed): `npm run test:db:prepare`
+- Документація схеми бази даних та аналітичних запитів: [docs/schema.md](docs/schema.md), [docs/queries.md](docs/queries.md)
+
+## Приклади API та використання
+
+Базовий URL локального сервера: `http://localhost:3000`.
+
+### 1. Реєстрація та вхід гравця
+
+```bash
+curl -X POST http://localhost:3000/api/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "Danylo",
+    "email": "danylo@example.com",
+    "password": "strong_password"
+  }'
+```
+
+Відповідь (`201 Created`):
+```json
+{
+  "id": "01945c1a-0000-7000-8000-000000000001",
+  "username": "Danylo",
+  "email": "danylo@example.com",
+  "deletedAt": null,
+  "createdAt": "2026-12-16T12:00:00.000Z",
+  "updatedAt": "2026-12-16T12:00:00.000Z",
+  "maleCharacterId": null,
+  "femaleCharacterId": null
+}
+```
+
+```bash
+curl -X POST http://localhost:3000/api/login \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "danylo@example.com",
+    "password": "strong_password"
+  }'
+```
+
+### 2. Збереження результату міні-гри (транзакція: сесія + прогрес + нагорода)
+
+```bash
+curl -X POST http://localhost:3000/api/level-result \
+  -H "Content-Type: application/json" \
+  -d '{
+    "playerId": "01945c1a-0000-7000-8000-000000000001",
+    "levelId": 1,
+    "roundsCompleted": 3,
+    "won": true
+  }'
+```
+
+### 3. Отримання сесій та інвентаря гравця
+
+```bash
+# Історія сесій з фільтрацією, сортуванням та пагінацією
+curl "http://localhost:3000/api/players/01945c1a-0000-7000-8000-000000000001/sessions?status=completed&won=true&limit=10&offset=0"
+
+# Інвентар гравця
+curl "http://localhost:3000/api/players/01945c1a-0000-7000-8000-000000000001/inventory"
+
+# Використання предмета (транзакція з FOR UPDATE блокуванням)
+curl -X POST http://localhost:3000/api/players/01945c1a-0000-7000-8000-000000000001/inventory/use/01945c1a-0000-7000-8000-000000000099 \
+  -H "Content-Type: application/json" \
+  -d '{ "quantity": 1 }'
+```
+
+### 4. Фіналізація, soft delete та hard delete
+
+```bash
+# Завершення незакінченої сесії (перевірка стану + FOR UPDATE)
+curl -X POST http://localhost:3000/api/players/01945c1a-0000-7000-8000-000000000001/sessions/01945c1a-0000-7000-8000-000000000055/finalize \
+  -H "Content-Type: application/json" \
+  -d '{ "targetStatus": "completed", "roundsCompleted": 3 }'
+
+# М'яке видалення та відновлення гравця
+curl -X DELETE http://localhost:3000/api/players/01945c1a-0000-7000-8000-000000000001
+curl -X POST http://localhost:3000/api/players/01945c1a-0000-7000-8000-000000000001/restore
+
+# Жорстке видалення сесії
+curl -X DELETE http://localhost:3000/api/players/01945c1a-0000-7000-8000-000000000001/sessions/01945c1a-0000-7000-8000-000000000055
+```
+
+### 5. Аналітичний рейтинг гравців (Leaderboard)
+
+```bash
+# Загальний топ-10 по кожному активному рівню
+curl "http://localhost:3000/api/leaderboard?limit=10"
+
+# Рейтинг для конкретного рівня
+curl "http://localhost:3000/api/levels/1/leaderboard?limit=10"
+```
+
+### Основні ендпоїнти API
+
+| Метод | Шлях | Призначення |
+|---|---|---|
+| `POST` | `/api/register` | Реєстрація нового гравця |
+| `POST` | `/api/login` | Автентифікація гравця |
+| `GET` | `/api/players` | Список усіх гравців (`limit`, `offset`) |
+| `GET` | `/api/players/active` | Список активних (`deleted_at IS NULL`) гравців |
+| `GET` | `/api/players/:id` | Профіль активного гравця |
+| `PUT` | `/api/players/:id/characters` | Оновлення вибраних персонажів |
+| `DELETE` | `/api/players/:playerId` | М'яке видалення гравця |
+| `POST` | `/api/players/:playerId/restore` | Відновлення гравця |
+| `GET` | `/api/characters` | Список доступних персонажів |
+| `GET` | `/api/levels` | Список активних рівнів |
+| `GET` | `/api/player-progress/:playerId` | Прогрес гравця по рівнях |
+| `POST` | `/api/level-result` | Запис результату проходження рівня (транзакція) |
+| `GET` | `/api/players/:playerId/sessions` | Сесії гравця з фільтрами (`status`, `won`, `limit`, `offset`) |
+| `POST` | `/api/players/:playerId/sessions/:sessionId/finalize` | Фіналізація сесії у статусі `in_progress` |
+| `DELETE` | `/api/players/:playerId/sessions/:sessionId` | Видалення конкретної сесії |
+| `GET` | `/api/players/:id/inventory` | Інвентар гравця |
+| `POST` | `/api/players/:playerId/inventory/use/:itemId` | Використання предмета з інвентаря |
+| `GET` | `/api/leaderboard`, `/api/levels/:levelId/leaderboard` | Рейтинг гравців по рівнях |

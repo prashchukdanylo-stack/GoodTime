@@ -318,7 +318,7 @@ describe("Курсова робота: Операції з базою даних
       });
 
       
-      await playerRepo.hardDeletePlayer(player.id);
+      await db.orm.public.Player.where({ id: player.id }).delete();
 
       
       const found = await playerRepo.getPlayerById(player.id);
