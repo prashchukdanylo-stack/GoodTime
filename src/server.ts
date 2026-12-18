@@ -3,25 +3,17 @@ import express from "express";
 import cors from "cors";
 import bcrypt from "bcrypt";
 
-import {
-  listPlayers,
-  listActivePlayers,
-  getPlayerById,
-  createPlayer,
-  softDeletePlayer,
-  restorePlayer
-} from "./repositories/playerRepository.ts";
+import { playerRepository } from "./repositories/player.repository.ts";
 import {
   getPlayerGameSessions,
-  getPlayerInventory,
-  usePlayerItem,
   finalizeGameSession,
   deleteGameSession,
-  getLevelLeaderboard,
-} from "./repositories/gameRepository.ts";
+} from "./services/gameSession.service.ts";
+import { getPlayerInventory, usePlayerItem } from "./services/inventory.service.ts";
+import { leaderboardRepository } from "./repositories/leaderboard.repository.ts";
 import { db } from "./prisma/db.ts";
 import { hashPassword } from "./utils/hashPassword.ts";
-import { recordLevelResult } from "./services/progressService.ts";
+import { recordLevelResult } from "./services/levelResult.service.ts";
 import { NotFoundError, ValidationError, ConflictError } from "./errors.ts";
 import {
   assertValidPositiveInt,
@@ -80,7 +72,7 @@ async function getActiveLevelIds(): Promise<number[]> {
 }
 
 async function requireActivePlayer(playerId: string) {
-  const player = await getPlayerById(playerId);
+  const player = await playerRepository.findById(playerId);
   if (!player || player.deletedAt) {
     throw new NotFoundError("player is not found");
   }
@@ -123,7 +115,7 @@ app.get("/api/players", async (req, res) => {
     req.query.limit,
     req.query.offset,
   );
-  const players = await listPlayers(limit, offset);
+  const players = await playerRepository.listPlayers(limit, offset);
   res.json(players);
 });
 
@@ -132,7 +124,7 @@ app.get("/api/players/active", async (req, res) => {
     req.query.limit,
     req.query.offset,
   );
-  const players = await listActivePlayers(limit, offset);
+  const players = await playerRepository.listActivePlayers(limit, offset);
   res.json(players);
 });
 
@@ -147,7 +139,7 @@ app.post("/api/register", async (req, res) => {
   const { username, email, password } = validateRegisterInput(req.body);
   const dbPassword = await hashPassword(password);
   try {
-    const newPlayer = await createPlayer(username, email, dbPassword);
+    const newPlayer = await playerRepository.create(username, email, dbPassword);
     const { password: _omit, ...safePlayer } = newPlayer;
     res.status(201).json(safePlayer);
   } catch (error) {
@@ -186,7 +178,7 @@ async function handleLeaderboardRequest(
       ? assertValidPositiveInt(rawLevelId, "levelId")
       : undefined;
   const { limit } = validatePaginationInput(rawLimit, 0);
-  const leaderboard = await getLevelLeaderboard(levelId, limit);
+  const leaderboard = await leaderboardRepository.findLevelLeaderboard(levelId, limit);
   res.json(leaderboard);
 }
 
@@ -213,7 +205,7 @@ app.post("/api/level-result", async (req, res) => {
   assertValidUuid(playerId, "playerId");
 
   const allowedLevelIds = await getActiveLevelIds();
-  const result = await recordLevelResult(db, {
+  const result = await recordLevelResult({
     playerId,
     levelId,
     roundsCompleted,
@@ -293,13 +285,13 @@ app.get("/api/players/:playerId/sessions", async (req, res) => {
 
 app.delete("/api/players/:playerId", async (req, res) => {
   const playerId = assertValidUuid(req.params.playerId, "playerId");
-  const result = await softDeletePlayer(playerId);
+  const result = await playerRepository.softDelete(playerId);
   res.json(result);
 });
 
 app.post("/api/players/:playerId/restore", async (req, res) => {
   const playerId = assertValidUuid(req.params.playerId, "playerId");
-  const result = await restorePlayer(playerId);
+  const result = await playerRepository.restore(playerId);
   res.json(result);
 });
 
