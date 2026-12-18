@@ -29,7 +29,7 @@ export const leaderboardRepository = {
       and l.is_active = true
       and gs.status <> 'in_progress'
       and (${levelId === undefined} or l.id = ${levelId ?? 0})
-      group by l.id, l.title, l.district, p.id, p.username
+      group by l.id, p.id
     ),
     ranked_stats as (
       select *,

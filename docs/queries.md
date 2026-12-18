@@ -24,7 +24,7 @@ WITH player_level_stats AS (
     AND l.is_active = true
     AND gs.status <> 'in_progress'
     AND ($1 OR l.id = $2)
-  GROUP BY l.id, l.title, l.district, p.id, p.username
+  GROUP BY l.id, p.id
 ),
 ranked_stats AS (
   SELECT
